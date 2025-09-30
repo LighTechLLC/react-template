@@ -1,0 +1,116 @@
+def sendSlackNotification() {
+    def COLOR_MAP = [
+        'SUCCESS': 'good',
+        'FAILURE': 'danger',
+    ]
+    if (MSG != '') {
+        env.CHANGES = MSG
+    } else {
+        env.CHANGES = getChanges()
+    }
+    wrap([$class: 'BuildUser']) {
+        mattermostSend(
+            channel: 'backups',
+            color: COLOR_MAP[currentBuild.currentResult],
+            message: "**${currentBuild.currentResult}:** Job [${env.JOB_NAME} ${env.BUILD_NUMBER}](${env.BUILD_URL}) by ${env.BUILD_USER}, [check logs](${env.BUILD_URL}console)\n**Environment**: ${env.ENVIRONMENT}\n**Branch**: ${params.COMMIT}\n\n**Changelog:**\n\n${env.CHANGES}"
+        )
+    }
+}
+
+def triggeredSlackNotification() {
+    if (MSG != '') {
+        env.CHANGES = MSG
+    } else {
+        env.CHANGES = getChanges()
+    }
+    wrap([$class: 'BuildUser']) {
+        mattermostSend(
+            color: 'silver',
+            channel: 'backups',
+            message: "**TRIGGERED:** Job [${env.JOB_NAME} ${env.BUILD_NUMBER}](${env.BUILD_URL}) by ${env.BUILD_USER}, [check logs](${env.BUILD_URL}console)\n**Environment**: ${env.ENVIRONMENT}\n**Branch**: ${params.COMMIT}\n\n**Changelog:**\n\n${env.CHANGES}"
+        )
+    }
+}
+
+def getChanges() {
+    MAX_MSG_LEN = 100
+    def changes = ""
+    echo "Gathering SCM changes"
+    def changeLogSets = currentBuild.rawBuild.changeSets
+    changeLogSets.each { def changeLogSet ->
+        def entries = changeLogSet.items
+        entries.each { def entry ->
+            truncated_msg = entry.msg.take(MAX_MSG_LEN)
+            changes += " - $truncated_msg [$entry.author]\n"
+        }
+    }
+    if (!changes) {
+        changes = " - No new changes"
+    }
+    return changes
+}
+
+node {
+    def remote = [:]
+    remote.name = "sk-engineering-dev-frontend"
+    remote.host = "45.8.250.8"
+    remote.port = 22
+    remote.allowAnyHosts = true
+
+    env.ENVIRONMENT = 'DEV'
+
+    stage("Installation and preparations") {
+        catchError {
+            docker.image('oven/bun').inside() {
+                stage('Fetch latest changes') {
+                    checkout([$class: 'GitSCM',
+                      branches: [[name: params.COMMIT]],
+                      doGenerateSubmoduleConfigurations: false,
+                      extensions: [],
+                      gitTool: 'Default',
+                      submoduleCfg: [],
+                      userRemoteConfigs: [[credentialsId: 'sk-engineering-github-frontend-ssh-key', url: 'git@github.com:LighTechLLC/sk-engineering-frontend.git']]
+                    ])
+                    triggeredSlackNotification()
+                }
+
+                stage('Install npm packages') {
+                    sh 'rm -rf node_modules'
+                    sh 'bun install'
+                }
+
+                stage('Generate types and routes') {
+                    sh 'rm -rf src/gen'
+                    sh 'bun run generate:kubb'
+                    sh 'bun run postgenerate:kubb'
+                    sh 'bun run generate:routes'
+                }
+
+                stage('Build') {
+                    sh 'bun run build'
+                    sh 'ls -l dist'
+                    sh 'tar -czf dist.tar.gz dist/'
+                }
+
+                stage('Node modules deletion') {
+                    sh 'rm -rf node_modules'
+                }
+
+                stage('Deployment') {
+                    withCredentials([sshUserPrivateKey(credentialsId: 'sk-engineering-dev-vds-ssh-access', keyFileVariable: 'identity', usernameVariable: 'userName')]) {
+                        remote.user = 'jenkins'
+                        remote.identityFile = identity
+
+                        sshPut remote: remote, from: 'dist.tar.gz', into: '/tmp/'
+                        sshCommand remote: remote, command: 'cd /tmp/ && tar -xzf dist.tar.gz && rm dist.tar.gz'
+                        sshCommand remote: remote, command: "rm -rf /var/www/frontend/${env.ENVIRONMENT.toLowerCase()}"
+                        sshCommand remote: remote, command: "mv /tmp/dist/ /var/www/frontend/${env.ENVIRONMENT.toLowerCase()}"
+                        sshCommand remote: remote, command: 'rm -rf /tmp/dist/'
+                    }
+                }
+
+            }
+        }
+        sendSlackNotification()
+    }
+}

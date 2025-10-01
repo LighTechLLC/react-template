@@ -15,7 +15,7 @@
     "postgenerate:kubb": "find src/gen/types -name '*.ts' -exec sed -i '' 's/\\[key: string\\]: string\\[\\] | null;/[key: string]: string[] | undefined;/g' {} \\;",
     "generate": "bun run generate:kubb && bun run generate:routes",
     "check:routes": "bun run generate:routes && git diff --exit-code src/routes/routes.gen.ts",
-    "download-spec": "bun scripts/dow-spec.mjs --url https://petstore3.swagger.io/api/v3/openapi.json --out ./spec/openapi.yaml"
+    "download-spec": "bun scripts/dow-spec.mjs --out ./spec/openapi.yaml"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.1",
@@ -59,6 +59,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "ajv": "^8.17.1",
     "ajv-draft-04": "^1.0.0",
+    "cheerio": "^1.1.2",
     "eslint": "^9.34.0",
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.20",

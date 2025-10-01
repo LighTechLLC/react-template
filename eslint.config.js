@@ -34,5 +34,6 @@ export default antfu({
     "style/indent-binary-ops": "off",
     "style/indent": "off",
     "style/comma-dangle": "off",
+    "style/quote-props": "off",
   },
 });

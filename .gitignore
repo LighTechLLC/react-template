@@ -11,3 +11,4 @@ src/gen
 # Bun
 .bun-cache
 .bun-version
+spec/
